@@ -5,6 +5,7 @@ import argparse
 import importlib.machinery
 import importlib.util
 import json
+import io
 from pathlib import Path
 import subprocess
 import tempfile
@@ -60,22 +61,35 @@ class Commands(unittest.TestCase):
         self.assertEqual(command[command.index("--branch") + 1], "main")
         self.assertIn("--recurse-submodules", command)
 
-    def test_update_refuses_untracked_changes(self):
-        self.initialize()
-        (self.path / "work").write_text("uncommitted")
-        with patch.object(module, "run") as run:
-            with self.assertRaises(RuntimeError):
-                module.update(self.repo, self.root, self.args)
-            run.assert_not_called()
-
     def test_update_preserves_feature_branch(self):
         self.initialize()
         self.git("checkout", "-qb", "feature")
         with patch.object(module, "run") as run:
             module.update(self.repo, self.root, self.args)
         self.assertEqual(run.call_args_list[0].args[0][-1], "refs/heads/feature")
-        self.assertEqual(run.call_args_list[1].args[0], ["git", "merge", "--ff-only", "FETCH_HEAD"])
+        self.assertEqual(run.call_args_list[1].args[0], ["git", "-c", "merge.autoStash=false", "merge", "--ff-only", "FETCH_HEAD"])
         self.assertEqual(self.git("branch", "--show-current"), "feature")
+
+    def test_update_defaults_to_existing_remote_transport(self):
+        self.initialize()
+        for url in ("git@github.com:nu-gap/example", "https://github.com/nu-gap/example.git"):
+            with self.subTest(url=url):
+                self.git("remote", "set-url", "origin", url)
+                with patch.object(module.json, "loads", return_value=[self.repo]), patch.object(module, "run") as run:
+                    with patch("sys.argv", [str(SCRIPT), "update", "--root", str(self.root)]):
+                        self.assertEqual(module.main(), 0)
+                self.assertEqual(run.call_args_list[0].args[0],
+                                 ["git", "fetch", url, "refs/heads/main"])
+
+    def test_update_explicit_transport_overrides_remote(self):
+        self.initialize()
+        for transport in ("ssh", "https"):
+            with self.subTest(transport=transport):
+                self.args.transport = transport
+                with patch.object(module, "run") as run:
+                    module.update(self.repo, self.root, self.args)
+                self.assertEqual(run.call_args_list[0].args[0][2],
+                                 module.repository_url("example", transport))
 
     def test_update_fast_forward_and_divergence(self):
         self.initialize()
@@ -85,18 +99,69 @@ class Commands(unittest.TestCase):
         subprocess.run(["git", "clone", "-q", str(upstream), str(writer)], check=True)
         module.git(writer, "config", "user.name", "Test")
         module.git(writer, "config", "user.email", "test@example.invalid")
+        (self.path / "local-build-output").write_text("keep build output")
         module.git(writer, "commit", "--allow-empty", "-qm", "upstream")
         module.git(writer, "push", "origin", "main")
         with patch.object(module, "repository_url", return_value=str(upstream)), patch.object(module, "verify_checkout"):
             module.update(self.repo, self.root, self.args)
             self.assertEqual(self.git("rev-parse", "HEAD"), module.git(writer, "rev-parse", "HEAD"))
+            self.assertEqual((self.path / "local-build-output").read_text(), "keep build output")
             self.git("commit", "--allow-empty", "-qm", "local")
             local_head = self.git("rev-parse", "HEAD")
             module.git(writer, "commit", "--allow-empty", "-qm", "remote")
             module.git(writer, "push", "origin", "main")
-            with self.assertRaises(subprocess.CalledProcessError):
+            with self.assertRaises(module.UpdateSkipped):
                 module.update(self.repo, self.root, self.args)
             self.assertEqual(self.git("rev-parse", "HEAD"), local_head)
+
+    def test_update_preserves_edits_and_refuses_overwrites(self):
+        self.initialize()
+        (self.path / "source").write_text("original")
+        self.git("add", "source")
+        self.git("commit", "-qm", "source")
+        upstream = self.root / "upstream.git"
+        subprocess.run(["git", "clone", "--bare", "-q", str(self.path), str(upstream)], check=True)
+        writer = self.root / "writer"
+        subprocess.run(["git", "clone", "-q", str(upstream), str(writer)], check=True)
+        module.git(writer, "config", "user.name", "Test")
+        module.git(writer, "config", "user.email", "test@example.invalid")
+        (self.path / "source").write_text("local edit")
+        (self.path / "output").write_text("local build")
+        (writer / "other").write_text("remote addition")
+        module.git(writer, "add", ".")
+        module.git(writer, "commit", "-qm", "unrelated change")
+        module.git(writer, "push", "origin", "main")
+        with patch.object(module, "repository_url", return_value=str(upstream)), patch.object(module, "verify_checkout"):
+            module.update(self.repo, self.root, self.args)
+            self.assertEqual((self.path / "source").read_text(), "local edit")
+            self.assertEqual((self.path / "other").read_text(), "remote addition")
+            for filename in ("source", "output"):
+                (writer / filename).write_text("remote content")
+                module.git(writer, "add", ".")
+                module.git(writer, "commit", "-qm", "overlap")
+                module.git(writer, "push", "origin", "main")
+                head = self.git("rev-parse", "HEAD")
+                with self.assertRaises(module.UpdateSkipped):
+                    module.update(self.repo, self.root, self.args)
+                self.assertEqual(self.git("rev-parse", "HEAD"), head)
+                self.assertEqual((self.path / "source").read_text(), "local edit" if filename == "source" else "original")
+                self.assertEqual((self.path / "output").read_text(), "local build")
+                # Restore only the test fixture's tracked edit to isolate the
+                # untracked-file collision in the second iteration.
+                if filename == "source":
+                    (self.path / "source").write_text("original")
+            self.assertEqual((self.path / "output").read_text(), "local build")
+
+    def test_skipped_update_is_not_counted_as_success(self):
+        repos = [{"name": "divergent"}, {"name": "good"}]
+        output = io.StringIO()
+        with patch.object(module.json, "loads", return_value=repos), patch.object(module, "update") as update:
+            update.side_effect = [module.UpdateSkipped("divergent history"), None]
+            with patch("sys.argv", [str(SCRIPT), "update"]), patch("sys.stdout", output), patch("sys.stderr", output):
+                self.assertEqual(module.main(), 0)
+            self.assertEqual(update.call_count, 2)
+        self.assertIn("1 succeeded, 1 skipped, 0 failed", output.getvalue())
+        self.assertIn("Skipped repositories: divergent", output.getvalue())
 
     def test_build_uses_configure_and_special_entry_point(self):
         self.initialize()

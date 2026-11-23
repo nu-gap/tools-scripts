@@ -13,19 +13,20 @@ from any directory:
 Use `--root /path/to/nu-gap` or `NU_GAP_WORKSPACE_ROOT` for another workspace.
 For a fresh checkout, copy the entire `tools-scripts` directory into the new
 workspace and run `checkout`. Python 3.9 or newer and Git are required.
-HTTPS is the default; add `--transport ssh` for GitHub SSH authentication.
+New clones default to HTTPS; add `--transport ssh` for GitHub SSH authentication.
+Updates use the existing nu-gap remote URL unless `--transport` is specified.
 
 `checkout` clones missing repositories and submodules. It preserves existing
 checkouts, local changes, and branches, and rejects unrelated directories.
 
 `update` fetches the current branch's upstream branch from nu-gap and
 fast-forwards only. It does not change remotes, switch branches, stash, reset,
-or create merge commits. Dirty repositories (including untracked files and
-modified submodules), detached HEADs, missing remote branches, and divergent
-history are reported as failures. Other repositories are still processed.
-Commit or stash your work before updating those repositories. Some older
-projects do not ignore their build output, which also prevents an update
-until those untracked files have been dealt with.
+or create merge commits. Local edits and untracked build output are allowed;
+Git refuses a fast-forward if it would overwrite local work. Merge autostashing
+is disabled. Repositories Git cannot fast-forward safely are reported as
+**skipped**, separately from successes and failures. Reconcile divergent history
+or overlapping edits before retrying them. Fetch and submodule errors remain
+failures. Skips are listed in the summary but do not cause a nonzero exit.
 
 `build` uses the configured GNUstep installation, skips Berkelium, builds libraries first,
 configures netclasses and PDFKit when needed, and uses ManOpen's `build.sh`.

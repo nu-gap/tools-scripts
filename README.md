@@ -7,7 +7,7 @@ the nu-gap GitHub organization, then clean, build, and install repositories
 in `repositories.json` order. Berkelium is checked out but excluded from builds
 and installation. Libraries are installed before applications
 and their examples. Existing checkouts and their current branches are kept;
-use `./tools-scripts/nu-gap update` separately to update clean checkouts.
+use `./tools-scripts/nu-gap update` separately to apply safe fast-forward updates, preserving local work.
 
 Requires Python 3.9+, Git, GNUstep Make/Base/GUI, the projects' development
 dependencies, and `buildtool` for ManOpen. The script loads the configured
@@ -23,7 +23,8 @@ are already writable. GNUstep Make projects use their own install targets and
 configured destinations. ManOpen's application, command-line tool, and manual
 page are copied to the GNUstep LOCAL application, tool, and manual directories.
 `--transport ssh` selects SSH cloning instead of HTTPS. `--make gmake` selects
-another make executable. `--help` lists all options.
+another make executable. Updates preserve the existing nu-gap remote URL unless
+`--transport` is explicitly supplied. `--help` lists all options.
 
 Each build directory runs `make clean` before building. ManOpen removes its
 generated `build` directory before running `build.sh`. Cleaning is also enabled

@@ -34,8 +34,10 @@ def verify_checkout(path, name):
         raise RuntimeError("{} is not a repository root".format(path))
     urls = [git(path, "remote", "get-url", remote) for remote in git(path, "remote").splitlines()]
     expected = [repository_url(name, transport).removesuffix(".git") for transport in ("ssh", "https")]
-    if not any(url.rstrip("/").removesuffix(".git") in expected for url in urls):
-        raise RuntimeError("{} has no nu-gap remote; refusing to use an unrelated checkout".format(path))
+    for url in urls:
+        if url.rstrip("/").removesuffix(".git") in expected:
+            return url
+    raise RuntimeError("{} has no nu-gap remote; refusing to use an unrelated checkout".format(path))
 
 
 def checkout(repo, root, args):
@@ -48,11 +50,13 @@ def checkout(repo, root, args):
          repository_url(repo["name"], args.transport), str(path)], root, args.dry_run)
 
 
+class UpdateSkipped(RuntimeError):
+    """An update Git cannot safely apply to the current checkout."""
+
+
 def update(repo, root, args):
     path = root / repo["name"]
-    verify_checkout(path, repo["name"])
-    if git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"):
-        raise RuntimeError("{} has local changes; commit or stash them before updating".format(repo["name"]))
+    remote_url = verify_checkout(path, repo["name"])
     branch = git(path, "symbolic-ref", "--quiet", "--short", "HEAD")
     # Respect the current branch and any explicitly configured upstream branch.
     merge = subprocess.run(["git", "-C", str(path), "config", "--get",
@@ -60,8 +64,15 @@ def update(repo, root, args):
     remote_branch = merge.stdout.strip() if merge.returncode == 0 else "refs/heads/" + branch
     if not remote_branch.startswith("refs/heads/"):
         raise RuntimeError("Unsupported upstream: " + remote_branch)
-    run(["git", "fetch", repository_url(repo["name"], args.transport), remote_branch], path, args.dry_run)
-    run(["git", "merge", "--ff-only", "FETCH_HEAD"], path, args.dry_run)
+    if args.transport is not None:
+        remote_url = repository_url(repo["name"], args.transport)
+    run(["git", "fetch", remote_url, remote_branch], path, args.dry_run)
+    # Git checks for overlapping local changes and untracked files itself.
+    # Disable configured autostash so local work stays in the checkout.
+    try:
+        run(["git", "-c", "merge.autoStash=false", "merge", "--ff-only", "FETCH_HEAD"], path, args.dry_run)
+    except subprocess.CalledProcessError as error:
+        raise UpdateSkipped("Git could not fast-forward safely; resolve the reported local changes or divergent history") from error
     run(["git", "submodule", "update", "--init", "--recursive"], path, args.dry_run)
 
 
@@ -151,7 +162,8 @@ def main():
     parser.add_argument("action", choices=["checkout", "update", "build", "all", "list"],
                         help="all checks out missing repositories, builds, and installs in manifest order")
     parser.add_argument("--root", type=Path, default=Path(os.environ.get("NU_GAP_WORKSPACE_ROOT", SCRIPT_ROOT.parent)))
-    parser.add_argument("--transport", choices=["https", "ssh"], default="https")
+    parser.add_argument("--transport", choices=["https", "ssh"],
+                        help="override Git transport (default: HTTPS for clones, existing remote for updates)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--jobs", "-j", type=int, default=2)
     parser.add_argument("--make", default=os.environ.get("MAKE", "make"))
@@ -169,6 +181,7 @@ def main():
         root.mkdir(parents=True, exist_ok=True)
     env = build_environment(root) if args.action in ("build", "all") and not args.dry_run else None
     failures = []
+    skipped = []
     for repo in repos:
         try:
             if args.action == "all":
@@ -178,10 +191,15 @@ def main():
                 build(repo, root, args, env)
             else:
                 {"checkout": checkout, "update": update}[args.action](repo, root, args)
+        except UpdateSkipped as error:
+            skipped.append(repo["name"])
+            print("SKIPPED {}: {}".format(repo["name"], error), file=sys.stderr, flush=True)
         except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
             failures.append(repo["name"])
             print("FAILED {}: {}".format(repo["name"], error), file=sys.stderr, flush=True)
-    print("{}: {} succeeded, {} failed".format(args.action, len(repos) - len(failures), len(failures)))
+    print("{}: {} succeeded, {} skipped, {} failed".format(args.action, len(repos) - len(failures) - len(skipped), len(skipped), len(failures)))
+    if skipped:
+        print("Skipped repositories: " + ", ".join(skipped), file=sys.stderr)
     if failures:
         print("Failed repositories: " + ", ".join(failures), file=sys.stderr)
     return 1 if failures else 0
