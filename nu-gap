@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Check out, update, build, and install the nu-gap workspace."""
+# Copyright (C) 2026 Gregory Casamento <greg.casamento@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+SCRIPT_ROOT = Path(__file__).resolve().parent
+
+
+def run(command, cwd, dry_run=False, env=None):
+    print("[{}] {}".format(cwd.name, shlex.join(command)), flush=True)
+    if not dry_run:
+        subprocess.run(command, cwd=cwd, env=env, check=True)
+
+
+def git(path, *args):
+    return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
+
+
+def repository_url(name, transport):
+    prefix = "git@github.com:nu-gap/" if transport == "ssh" else "https://github.com/nu-gap/"
+    return prefix + name + ".git"
+
+
+def verify_checkout(path, name):
+    if not (path / ".git").exists() or Path(git(path, "rev-parse", "--show-toplevel")).resolve() != path.resolve():
+        raise RuntimeError("{} is not a repository root".format(path))
+    urls = [git(path, "remote", "get-url", remote) for remote in git(path, "remote").splitlines()]
+    expected = [repository_url(name, transport).removesuffix(".git") for transport in ("ssh", "https")]
+    if not any(url.rstrip("/").removesuffix(".git") in expected for url in urls):
+        raise RuntimeError("{} has no nu-gap remote; refusing to use an unrelated checkout".format(path))
+
+
+def checkout(repo, root, args):
+    path = root / repo["name"]
+    if path.exists():
+        verify_checkout(path, repo["name"])
+        print("Keeping existing checkout: " + repo["name"], flush=True)
+        return
+    run(["git", "clone", "--recurse-submodules", "--branch", repo["branch"],
+         repository_url(repo["name"], args.transport), str(path)], root, args.dry_run)
+
+
+def update(repo, root, args):
+    path = root / repo["name"]
+    verify_checkout(path, repo["name"])
+    if git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"):
+        raise RuntimeError("{} has local changes; commit or stash them before updating".format(repo["name"]))
+    branch = git(path, "symbolic-ref", "--quiet", "--short", "HEAD")
+    # Respect the current branch and any explicitly configured upstream branch.
+    merge = subprocess.run(["git", "-C", str(path), "config", "--get",
+                            "branch.{}.merge".format(branch)], capture_output=True, text=True)
+    remote_branch = merge.stdout.strip() if merge.returncode == 0 else "refs/heads/" + branch
+    if not remote_branch.startswith("refs/heads/"):
+        raise RuntimeError("Unsupported upstream: " + remote_branch)
+    run(["git", "fetch", repository_url(repo["name"], args.transport), remote_branch], path, args.dry_run)
+    run(["git", "merge", "--ff-only", "FETCH_HEAD"], path, args.dry_run)
+    run(["git", "submodule", "update", "--init", "--recursive"], path, args.dry_run)
+
+
+def build_environment(root):
+    env = os.environ.copy()
+    if not env.get("GNUSTEP_MAKEFILES"):
+        env["GNUSTEP_MAKEFILES"] = subprocess.check_output(
+            ["gnustep-config", "--variable=GNUSTEP_MAKEFILES"], text=True).strip()
+    setup = Path(env["GNUSTEP_MAKEFILES"]) / "GNUstep.sh"
+    if not setup.is_file():
+        raise RuntimeError("Cannot find GNUstep.sh; configure GNUstep Make first")
+    result = subprocess.check_output(["sh", "-c", '. "$1" >&2; env -0', "sh", str(setup)], env=env)
+    env = dict(item.decode().split("=", 1) for item in result.split(b"\0") if item)
+    # Make interprets these values as shell words; quote workspace paths.
+    frameworks = [root / "libs-rsskit" / "RSSKit.framework",
+                  root / "libs-netclasses" / "Source" / "netclasses.framework",
+                  root / "libs-pdfkit" / "PDFKit.framework",
+                  root / "libs-timeui" / "Source" / "TimeUI.framework",
+                  root / "libs-oresme" / "OresmeKit" / "OresmeKit.framework"]
+    includes = " ".join("-F" + shlex.quote(str(p.parent)) + " -I" + shlex.quote(str(p / "Headers")) for p in frameworks)
+    libraries = " ".join("-L" + shlex.quote(str(p / "Versions" / "Current")) for p in frameworks)
+    for key, value in (("ADDITIONAL_OBJCFLAGS", "-std=gnu11 " + includes),
+                       ("ADDITIONAL_CFLAGS", "-std=gnu11"),
+                       ("ADDITIONAL_LDFLAGS", libraries)):
+        env[key] = env.get(key, "") + " " + value
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(str(p / "Versions" / "Current") for p in frameworks) + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+    return env
+
+
+def install_manopen(path, args, env):
+    # ManOpen uses buildtool rather than GNUstep Make and has no install target.
+    prefix = ["sudo", "--"] if args.sudo else []
+    for variable, source in (
+            ("GNUSTEP_LOCAL_APPS", "build/ManOpenApplication/Products/ManOpen.app"),
+            ("GNUSTEP_LOCAL_TOOLS", "build/openmanTool/Products/openman"),
+            ("GNUSTEP_LOCAL_DOC_MAN", "openman.tproj/openman.1")):
+        destination = subprocess.check_output(
+            ["gnustep-config", "--variable=" + variable], env=env, text=True).strip() if not args.dry_run else "${" + variable + "}"
+        if not destination:
+            raise RuntimeError("gnustep-config returned no " + variable)
+        if variable == "GNUSTEP_LOCAL_DOC_MAN":
+            destination += "/man1"
+        run(prefix + ["mkdir", "-p", destination], path, args.dry_run, env)
+        run(prefix + ["cp", "-R", source, destination + "/"], path, args.dry_run, env)
+
+
+def build(repo, root, args, env, install=False):
+    if repo.get("skip_build"):
+        print("Skipping build and installation: " + repo["name"], flush=True)
+        return
+    path = root / repo["name"]
+    if not (args.action == "all" and args.dry_run and not path.exists()):
+        verify_checkout(path, repo["name"])
+    if repo.get("configure") and not (path / "config.status").exists():
+        run(["sh", "./configure"], path, args.dry_run, env)
+    if "command" in repo:
+        if "clean_command" in repo:
+            run(repo["clean_command"], path, args.dry_run, env)
+        run(repo["command"], path, args.dry_run, env)
+        if install:
+            install_manopen(path, args, env)
+        return
+    for directory in repo.get("directories", ["."]):
+        command = [args.make, "-j", str(args.jobs)]
+        if repo["name"] == "apps-grr":
+            command.append("GRR_RSSKIT_DIR=" + str(root / "libs-rsskit"))
+        if repo["name"] == "apps-talksoup":
+            command.append("TALKSOUP_NETCLASSES_DIR=" + str(root / "libs-netclasses" / "Source"))
+        run([args.make] + command[3:] + ["clean"], path / directory, args.dry_run, env)
+        run(command, path / directory, args.dry_run, env)
+        if install:
+            # Install each library before building its examples or dependants.
+            install_command = [args.make] + command[3:] + ["install"]
+            if args.sudo:
+                install_env = [
+                    key + "=" + value for key, value in env.items()
+                    if key in ("PATH", "LD_LIBRARY_PATH", "ADDITIONAL_OBJCFLAGS",
+                               "ADDITIONAL_CFLAGS", "ADDITIONAL_LDFLAGS")
+                    or key.startswith("GNUSTEP_")
+                ] if env else []
+                install_command = ["sudo", "--", "env"] + install_env + install_command
+            run(install_command, path / directory, args.dry_run, env)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["checkout", "update", "build", "all", "list"],
+                        help="all checks out missing repositories, builds, and installs in manifest order")
+    parser.add_argument("--root", type=Path, default=Path(os.environ.get("NU_GAP_WORKSPACE_ROOT", SCRIPT_ROOT.parent)))
+    parser.add_argument("--transport", choices=["https", "ssh"], default="https")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--jobs", "-j", type=int, default=2)
+    parser.add_argument("--make", default=os.environ.get("MAKE", "make"))
+    parser.add_argument("--sudo", action="store_true", help="use sudo for installation only (with all)")
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    root = args.root.expanduser().resolve()
+    repos = json.loads((SCRIPT_ROOT / "repositories.json").read_text())
+    if args.action == "list":
+        for repo in repos:
+            print(repo["name"])
+        return 0
+    if args.action in ("checkout", "all") and not args.dry_run:
+        root.mkdir(parents=True, exist_ok=True)
+    env = build_environment(root) if args.action in ("build", "all") and not args.dry_run else None
+    failures = []
+    for repo in repos:
+        try:
+            if args.action == "all":
+                checkout(repo, root, args)
+                build(repo, root, args, env, install=True)
+            elif args.action == "build":
+                build(repo, root, args, env)
+            else:
+                {"checkout": checkout, "update": update}[args.action](repo, root, args)
+        except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+            failures.append(repo["name"])
+            print("FAILED {}: {}".format(repo["name"], error), file=sys.stderr, flush=True)
+    print("{}: {} succeeded, {} failed".format(args.action, len(repos) - len(failures), len(failures)))
+    if failures:
+        print("Failed repositories: " + ", ".join(failures), file=sys.stderr)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        print("nu-gap: " + str(error), file=sys.stderr)
+        sys.exit(1)
+

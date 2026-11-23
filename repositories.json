@@ -1,0 +1,259 @@
+[
+  {
+    "name": "libs-berkelium",
+    "skip_build": true,
+    "branch": "main"
+  },
+  {
+    "name": "libs-netclasses",
+    "branch": "main",
+    "configure": true
+  },
+  {
+    "name": "libs-oresme",
+    "branch": "main",
+    "directories": [
+      "OresmeKit",
+      "Examples/Cartesius",
+      "Examples/Charter"
+    ]
+  },
+  {
+    "name": "libs-pdfkit",
+    "branch": "main",
+    "configure": true
+  },
+  {
+    "name": "libs-rsskit",
+    "branch": "main"
+  },
+  {
+    "name": "libs-timeui",
+    "branch": "main"
+  },
+  {
+    "name": "apps-aclock",
+    "branch": "main"
+  },
+  {
+    "name": "apps-addresses",
+    "branch": "main"
+  },
+  {
+    "name": "apps-audiomixer",
+    "branch": "main"
+  },
+  {
+    "name": "apps-batmon",
+    "branch": "main"
+  },
+  {
+    "name": "apps-bean",
+    "branch": "main"
+  },
+  {
+    "name": "apps-chess",
+    "branch": "main"
+  },
+  {
+    "name": "apps-cpucheck",
+    "branch": "main"
+  },
+  {
+    "name": "apps-cynthiune",
+    "branch": "main"
+  },
+  {
+    "name": "apps-flexisheet",
+    "branch": "main"
+  },
+  {
+    "name": "apps-ftp",
+    "branch": "main"
+  },
+  {
+    "name": "apps-gmastermind",
+    "branch": "main"
+  },
+  {
+    "name": "apps-gmines",
+    "branch": "main"
+  },
+  {
+    "name": "apps-gomoku",
+    "branch": "main"
+  },
+  {
+    "name": "apps-graphos",
+    "branch": "main"
+  },
+  {
+    "name": "apps-grr",
+    "branch": "main"
+  },
+  {
+    "name": "apps-gschess",
+    "branch": "main"
+  },
+  {
+    "name": "apps-gshisen",
+    "branch": "main"
+  },
+  {
+    "name": "apps-gspdf",
+    "branch": "main"
+  },
+  {
+    "name": "apps-helpviewer",
+    "branch": "main"
+  },
+  {
+    "name": "apps-innerspace",
+    "branch": "main"
+  },
+  {
+    "name": "apps-installer",
+    "branch": "main"
+  },
+  {
+    "name": "apps-jigsaw",
+    "branch": "main"
+  },
+  {
+    "name": "apps-jishyo",
+    "branch": "main"
+  },
+  {
+    "name": "apps-ladder",
+    "branch": "main"
+  },
+  {
+    "name": "apps-lapispuzzle",
+    "branch": "main"
+  },
+  {
+    "name": "apps-laternamagica",
+    "branch": "main"
+  },
+  {
+    "name": "apps-loginpanel",
+    "branch": "main"
+  },
+  {
+    "name": "apps-memwatch",
+    "branch": "main"
+  },
+  {
+    "name": "apps-mpdcon",
+    "branch": "main"
+  },
+  {
+    "name": "apps-netcheck",
+    "branch": "main"
+  },
+  {
+    "name": "apps-nextgo",
+    "branch": "main"
+  },
+  {
+    "name": "apps-nextspim",
+    "branch": "main"
+  },
+  {
+    "name": "apps-nfsconfig",
+    "branch": "main"
+  },
+  {
+    "name": "apps-notes",
+    "branch": "main"
+  },
+  {
+    "name": "apps-pictureframe",
+    "branch": "main"
+  },
+  {
+    "name": "apps-ppc",
+    "branch": "main"
+  },
+  {
+    "name": "apps-processmonitor",
+    "branch": "main"
+  },
+  {
+    "name": "apps-prompt",
+    "branch": "main"
+  },
+  {
+    "name": "apps-remotedesk",
+    "branch": "main"
+  },
+  {
+    "name": "apps-resound",
+    "branch": "gnustep-port"
+  },
+  {
+    "name": "apps-stepsync",
+    "branch": "main"
+  },
+  {
+    "name": "apps-stepulator",
+    "branch": "main"
+  },
+  {
+    "name": "apps-sudoku",
+    "branch": "main"
+  },
+  {
+    "name": "apps-talksoup",
+    "branch": "main"
+  },
+  {
+    "name": "apps-terminal",
+    "branch": "main"
+  },
+  {
+    "name": "apps-timemon",
+    "branch": "main"
+  },
+  {
+    "name": "apps-vespucci",
+    "branch": "main"
+  },
+  {
+    "name": "apps-workspaces",
+    "branch": "main"
+  },
+  {
+    "name": "apps-zipper",
+    "branch": "main"
+  },
+  {
+    "name": "Billiards",
+    "branch": "main"
+  },
+  {
+    "name": "Finder",
+    "branch": "main"
+  },
+  {
+    "name": "MacBasic",
+    "branch": "main"
+  },
+  {
+    "name": "manopen",
+    "clean_command": ["rm", "-rf", "--", "build"],
+    "branch": "master",
+    "command": [
+      "sh",
+      "build.sh"
+    ]
+  },
+  {
+    "name": "Molecule",
+    "branch": "main"
+  },
+  {
+    "name": "stepdown",
+    "branch": "main"
+  }
+]
