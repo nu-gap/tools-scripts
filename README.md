@@ -22,7 +22,8 @@ GNUstep environment using `gnustep-config` or `GNUSTEP_MAKEFILES`.
 are already writable. GNUstep Make projects use their own install targets and
 configured destinations. ManOpen's application, command-line tool, and manual
 page are copied to the GNUstep LOCAL application, tool, and manual directories.
-`--transport ssh` selects SSH cloning instead of HTTPS. `--make gmake` selects
+New checkouts use SSH, including GitHub submodule clones; `--transport https`
+explicitly selects HTTPS. `--make gmake` selects
 another make executable. Updates preserve the existing nu-gap remote URL unless
 `--transport` is explicitly supplied. `--help` lists all options.
 

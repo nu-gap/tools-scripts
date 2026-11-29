@@ -13,7 +13,8 @@ from any directory:
 Use `--root /path/to/nu-gap` or `NU_GAP_WORKSPACE_ROOT` for another workspace.
 For a fresh checkout, copy the entire `tools-scripts` directory into the new
 workspace and run `checkout`. Python 3.9 or newer and Git are required.
-New clones default to HTTPS; add `--transport ssh` for GitHub SSH authentication.
+New clones default to SSH, including GitHub submodules; `--transport https`
+explicitly selects HTTPS instead.
 Updates use the existing nu-gap remote URL unless `--transport` is specified.
 
 `checkout` clones missing repositories and submodules. It preserves existing

@@ -46,8 +46,13 @@ def checkout(repo, root, args):
         verify_checkout(path, repo["name"])
         print("Keeping existing checkout: " + repo["name"], flush=True)
         return
-    run(["git", "clone", "--recurse-submodules", "--branch", repo["branch"],
-         repository_url(repo["name"], args.transport), str(path)], root, args.dry_run)
+    transport = args.transport or "ssh"
+    command = ["git"]
+    if transport == "ssh":
+        # Apply to recursive submodule clones as well as the parent checkout.
+        command += ["-c", "url.git@github.com:.insteadOf=https://github.com/"]
+    run(command + ["clone", "--recurse-submodules", "--branch", repo["branch"],
+                   repository_url(repo["name"], transport), str(path)], root, args.dry_run)
 
 
 class UpdateSkipped(RuntimeError):
@@ -163,7 +168,7 @@ def main():
                         help="all checks out missing repositories, builds, and installs in manifest order")
     parser.add_argument("--root", type=Path, default=Path(os.environ.get("NU_GAP_WORKSPACE_ROOT", SCRIPT_ROOT.parent)))
     parser.add_argument("--transport", choices=["https", "ssh"],
-                        help="override Git transport (default: HTTPS for clones, existing remote for updates)")
+                        help="override Git transport (default: SSH for clones, existing remote for updates)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--jobs", "-j", type=int, default=2)
     parser.add_argument("--make", default=os.environ.get("MAKE", "make"))
