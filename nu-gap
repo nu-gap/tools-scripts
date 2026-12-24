@@ -47,10 +47,12 @@ def checkout(repo, root, args):
         print("Keeping existing checkout: " + repo["name"], flush=True)
         return
     transport = args.transport or "ssh"
-    command = ["git"]
+    # Apply the selected transport to recursive GitHub submodule clones too.
     if transport == "ssh":
-        # Apply to recursive submodule clones as well as the parent checkout.
-        command += ["-c", "url.git@github.com:.insteadOf=https://github.com/"]
+        rewrite = "url.git@github.com:.insteadOf=https://github.com/"
+    else:
+        rewrite = "url.https://github.com/.insteadOf=git@github.com:"
+    command = ["git", "-c", rewrite]
     run(command + ["clone", "--recurse-submodules", "--branch", repo["branch"],
                    repository_url(repo["name"], transport), str(path)], root, args.dry_run)
 
@@ -125,9 +127,6 @@ def install_manopen(path, args, env):
 
 
 def build(repo, root, args, env, install=False):
-    if repo.get("skip_build"):
-        print("Skipping build and installation: " + repo["name"], flush=True)
-        return
     path = root / repo["name"]
     if not (args.action == "all" and args.dry_run and not path.exists()):
         verify_checkout(path, repo["name"])
@@ -142,6 +141,8 @@ def build(repo, root, args, env, install=False):
         return
     for directory in repo.get("directories", ["."]):
         command = [args.make, "-j", str(args.jobs)]
+        if install:
+            command.append("GNUSTEP_INSTALLATION_DOMAIN=LOCAL")
         if repo["name"] == "apps-grr":
             command.append("GRR_RSSKIT_DIR=" + str(root / "libs-rsskit"))
         if repo["name"] == "apps-talksoup":
@@ -191,9 +192,12 @@ def main():
         try:
             if args.action == "all":
                 checkout(repo, root, args)
-                build(repo, root, args, env, install=True)
-            elif args.action == "build":
-                build(repo, root, args, env)
+            if args.action in ("all", "build"):
+                if repo.get("skip_build"):
+                    skipped.append(repo["name"])
+                    print("Skipping build and installation: " + repo["name"], flush=True)
+                    continue
+                build(repo, root, args, env, install=args.action == "all")
             else:
                 {"checkout": checkout, "update": update}[args.action](repo, root, args)
         except UpdateSkipped as error:
@@ -207,6 +211,8 @@ def main():
         print("Skipped repositories: " + ", ".join(skipped), file=sys.stderr)
     if failures:
         print("Failed repositories: " + ", ".join(failures), file=sys.stderr)
+        if args.action == "all" and not args.sudo:
+            print("If LOCAL installation failed with permission denied, rerun with --sudo.", file=sys.stderr)
     return 1 if failures else 0
 
 

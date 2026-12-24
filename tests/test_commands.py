@@ -60,6 +60,16 @@ class Commands(unittest.TestCase):
         self.assertEqual(command[-1], str(self.path))
         self.assertEqual(command[command.index("--branch") + 1], "main")
         self.assertIn("--recurse-submodules", command)
+        self.assertIn("url.https://github.com/.insteadOf=git@github.com:", command)
+
+    def test_checkout_defaults_to_ssh_including_submodules(self):
+        with patch.object(module.json, "loads", return_value=[self.repo]), patch.object(module, "run") as run:
+            with patch("sys.argv", [str(SCRIPT), "checkout", "--root", str(self.root)]):
+                self.assertEqual(module.main(), 0)
+        command = run.call_args.args[0]
+        self.assertIn("git@github.com:nu-gap/example.git", command)
+        self.assertIn("url.git@github.com:.insteadOf=https://github.com/", command)
+        self.assertIn("--recurse-submodules", command)
 
     def test_update_preserves_feature_branch(self):
         self.initialize()
@@ -168,6 +178,28 @@ class Commands(unittest.TestCase):
         with patch.object(module, "run") as run:
             module.build(dict(self.repo, configure=True, command=["sh", "build.sh"]), self.root, self.args, {})
         self.assertEqual([call.args[0] for call in run.call_args_list], [["sh", "./configure"], ["sh", "build.sh"]])
+
+    def test_all_uses_local_domain_for_make_and_manopen(self):
+        result = subprocess.run(
+            [str(SCRIPT), "all", "--root", str(self.root), "--dry-run"],
+            check=True, text=True, capture_output=True)
+        self.assertIn("[stepdown] make GNUSTEP_INSTALLATION_DOMAIN=LOCAL install", result.stdout)
+        self.assertIn("[stepdown] make -j 2 GNUSTEP_INSTALLATION_DOMAIN=LOCAL", result.stdout)
+        for destination in ("APPS", "TOOLS", "DOC_MAN"):
+            self.assertIn("${GNUSTEP_LOCAL_" + destination + "}", result.stdout)
+        self.assertNotIn("sudo --", result.stdout)
+        self.assertIn("Skipped repositories: libs-berkelium", result.stderr)
+        self.assertIn("1 skipped, 0 failed", result.stdout)
+        self.assertFalse((self.root / "stepdown").exists())
+
+    def test_sudo_keeps_shared_install_and_unprivileged_build(self):
+        result = subprocess.run(
+            [str(SCRIPT), "all", "--root", str(self.root), "--dry-run", "--sudo"],
+            check=True, text=True, capture_output=True)
+        self.assertIn("[stepdown] make -j 2", result.stdout)
+        self.assertIn("[stepdown] sudo -- env make GNUSTEP_INSTALLATION_DOMAIN=LOCAL install", result.stdout)
+        self.assertIn("${GNUSTEP_LOCAL_APPS}", result.stdout)
+        self.assertNotIn("GNUSTEP_INSTALLATION_DOMAIN=USER", result.stdout)
 
     def test_manifest_has_unique_names_and_libraries_first(self):
         repos = json.loads((SCRIPT.parent / "repositories.json").read_text())
